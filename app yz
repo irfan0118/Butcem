@@ -1,0 +1,105 @@
+import streamlit as st
+import pandas as pd
+import plotly.express as px
+import os
+from datetime import datetime
+
+# --- AYARLAR ---
+st.set_page_config(page_title="Cebimdeki Bütçe", layout="wide", page_icon="💰")
+DATA_FILE = "finans_verisi.csv"
+
+# --- YEDEKLEME SİSTEMİ ---
+def veriyi_indir(df):
+    return df.to_csv(index=False).encode('utf-8')
+
+# --- ARAYÜZ BAŞLANGICI ---
+st.title("💰 Kişisel Bütçe Yöneticisi")
+
+# --- SIDEBAR: VERİ YÖNETİMİ ---
+with st.sidebar:
+    st.header("💾 Veri Yedekleme")
+    st.info("Sunucu yenilendiğinde verilerin gitmemesi için işin bitince yedeğini indir!")
+    
+    # Yükleme
+    yuklenen_dosya = st.file_uploader("Önceki Yedeği Yükle (CSV)", type=["csv"])
+    if yuklenen_dosya is not None:
+        df = pd.read_csv(yuklenen_dosya)
+        df.to_csv(DATA_FILE, index=False)
+        st.success("Eski veriler yüklendi!")
+    
+    st.markdown("---")
+    st.header("📝 Yeni İşlem Ekle")
+    
+    # Veri Giriş Formu
+    tarih = st.date_input("Tarih", datetime.now())
+    islem_turu = st.radio("İşlem Türü", ["Gider", "Gelir"])
+    
+    if islem_turu == "Gider":
+        kategori = st.selectbox("Kategori", ["Market", "Kira/Fatura", "Ulaşım", "Eğlence", "Giyim", "Sağlık", "Diğer"])
+    else:
+        kategori = st.selectbox("Kategori", ["Maaş", "Ek Gelir", "Yatırım", "Borç Alacağı"])
+        
+    tutar = st.number_input("Tutar (TL)", min_value=0.0, format="%.2f")
+    aciklama = st.text_input("Açıklama")
+    
+    btn_kaydet = st.button("Kaydet")
+
+# --- VERİ İŞLEME ---
+if os.path.exists(DATA_FILE):
+    df = pd.read_csv(DATA_FILE)
+else:
+    df = pd.DataFrame(columns=["Tarih", "Islem_Turu", "Kategori", "Tutar", "Aciklama"])
+
+if btn_kaydet:
+    yeni_veri = pd.DataFrame({
+        "Tarih": [tarih], "Islem_Turu": [islem_turu], "Kategori": [kategori],
+        "Tutar": [tutar], "Aciklama": [aciklama]
+    })
+    df = pd.concat([df, yeni_veri], ignore_index=True)
+    df.to_csv(DATA_FILE, index=False)
+    st.success("Kaydedildi! Sayfayı yenilemeyi unutma.")
+    st.rerun()
+
+# --- DASHBOARD ---
+if not df.empty:
+    toplam_gelir = df[df["Islem_Turu"] == "Gelir"]["Tutar"].sum()
+    toplam_gider = df[df["Islem_Turu"] == "Gider"]["Tutar"].sum()
+    bakiye = toplam_gelir - toplam_gider
+
+    # Kartlar
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Gelir", f"₺{toplam_gelir:,.2f}", "artı")
+    col2.metric("Gider", f"₺{toplam_gider:,.2f}", "eksi")
+    col3.metric("Kalan", f"₺{bakiye:,.2f}", delta=bakiye)
+
+    st.markdown("---")
+    
+    # Grafikler
+    tab1, tab2 = st.tabs(["📊 Pasta Grafik", "📈 Zaman Çizelgesi"])
+    
+    with tab1:
+        gider_df = df[df["Islem_Turu"] == "Gider"]
+        if not gider_df.empty:
+            fig = px.pie(gider_df, values='Tutar', names='Kategori', hole=0.4, title="Harcamalarım Nereye Gidiyor?")
+            st.plotly_chart(fig, use_container_width=True)
+        else:
+            st.write("Henüz gider kaydı yok.")
+
+    with tab2:
+        gunluk = df.groupby("Tarih")["Tutar"].sum().reset_index()
+        fig2 = px.bar(df, x="Tarih", y="Tutar", color="Islem_Turu", title="Günlük Hareketler", barmode='group')
+        st.plotly_chart(fig2, use_container_width=True)
+
+    # Veri İndirme Butonu (En Önemli Kısım)
+    st.sidebar.markdown("---")
+    st.sidebar.download_button(
+        label="📥 YEDEĞİ TELEFONA İNDİR",
+        data=veriyi_indir(df),
+        file_name='butcem_yedek.csv',
+        mime='text/csv',
+    )
+    
+    st.header("Son İşlemler")
+    st.dataframe(df.sort_index(ascending=False), use_container_width=True)
+else:
+    st.info("Soldaki menüden ilk harcamanı ekle! 😎")
